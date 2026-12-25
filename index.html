@@ -1,0 +1,221 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Sunrise Inspirations, Welkom</title>
+<style>
+:root{--ink:#1f2147;--bg:#f6f7fb;--card:#fff;--sun:#ffb703;--g:#1b7f46;--o:#c95f00;--r:#c1121f}
+*{box-sizing:border-box}
+body{margin:0;font-family:system-ui,sans-serif;background:var(--bg);color:var(--ink)}
+header{background:linear-gradient(#1f2147,#4a3b72 70%,#c96a3d);color:#fff;padding:20px 16px;border-bottom:6px solid var(--sun)}
+h1{margin:0;font:700 1.7rem Georgia,serif}
+main,nav{max-width:900px;margin:auto;padding:12px}
+nav{display:flex;gap:6px;flex-wrap:wrap}
+input,select,button{font:inherit;padding:10px;border:1px solid #bbbdd0;border-radius:6px;width:100%}
+button{background:var(--ink);color:#fff;cursor:pointer;width:auto}
+nav button.on{background:var(--sun);color:var(--ink)}
+form,.box{background:var(--card);padding:14px;border-radius:8px;margin-bottom:14px}
+form{display:grid;gap:8px;grid-template-columns:repeat(auto-fit,minmax(210px,1fr))}
+.item{background:var(--card);padding:12px;margin:8px 0;border-left:10px solid;border-radius:6px}
+.item button{padding:6px 10px;margin:4px 4px 0 0}
+.green{border-color:var(--g);background:#e3f5ea}.orange{border-color:var(--o);background:#fff0df}.red{border-color:var(--r);background:#fde5e7}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px}
+.stats div{padding:14px;border-radius:8px;background:var(--card);border-left:10px solid var(--ink)}
+.stats b{display:block;font-size:1.7rem}
+#alert{background:var(--r);color:#fff;padding:12px;border-radius:8px;margin-bottom:12px;cursor:pointer}
+table{width:100%;border-collapse:collapse}td,th{padding:6px;border-bottom:1px solid #ddd;text-align:left}
+[hidden]{display:none!important}
+@media print{header,nav,button,#alert{display:none!important}}
+</style>
+</head>
+<body>
+<header><h1>Sunrise Inspirations</h1>Extra classes in Welkom</header>
+
+<main id="login">
+<form id="loginForm">
+<input id="user" placeholder="Username" autocomplete="username" required>
+<input id="pass" type="password" placeholder="Password" autocomplete="current-password" required>
+<button>Log in</button>
+</form>
+<p id="loginMsg" role="alert"></p>
+</main>
+
+<div id="app" hidden>
+<nav>
+<button data-tab="dash" class="on">Dashboard</button><button data-tab="learners">Learners</button><button data-tab="teachers">Teachers</button><button id="out">Log out</button>
+</nav>
+<main>
+<div id="alert" hidden></div>
+
+<section id="dash">
+<div class="stats" id="stats"></div>
+<div class="box" id="report"></div>
+<button id="csv">Download CSV report</button> <button onclick="print()">Print report</button>
+</section>
+
+<section id="learners" hidden>
+<form id="lf">
+<input type="hidden" name="id">
+<input name="name" placeholder="Learner name" required>
+<input name="surname" placeholder="Surname" required>
+<input name="cellphone" type="tel" placeholder="Cellphone number" pattern="[0-9+ ]{10,15}" required>
+<input name="grade" type="number" min="1" max="12" placeholder="Grade" required>
+<input name="subjects" placeholder="Subjects, e.g. Maths, English" required>
+<label>Assign teachers (tick)<span id="pick" style="display:block"></span></label>
+<button>Save learner</button><button type="reset">Clear</button>
+</form>
+<input id="search" placeholder="Search name, surname or cellphone">
+<select id="filter"><option value="">All statuses</option><option value="green">Paid</option><option value="orange">Not paid</option><option value="red">Late</option></select>
+<div id="llist"></div>
+</section>
+
+<section id="teachers" hidden>
+<form id="tf">
+<input name="name" placeholder="Teacher name" required>
+<input name="surname" placeholder="Surname" required>
+<input name="cellphone" type="tel" placeholder="Cellphone number">
+<input name="subjects" placeholder="Subjects taught">
+<button>Register teacher</button>
+</form>
+<div id="tlist"></div>
+</section>
+</main>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+<script>
+const db = supabase.createClient('https://jgqujzryqbxpvbpanabr.supabase.co','sb_publishable_Akb2VksqTzWKmCHRKZ2W6A_7CvDBOwK');
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
+const LABEL = {green:'Paid', orange:'Not paid', red:'Late (over 30 days)'};
+let L = [], T = [];
+
+const day = d => new Date(d + 'T00:00:00');
+const today = () => new Date().toLocaleDateString('en-CA');
+
+// Each payment covers 30 days. Owing for more than 30 days turns red.
+function status(l){
+  const paid = l.sunrise_payments.map(p => p.paid_on).sort().pop();
+  const due = day(paid || l.registered_on);
+  if (paid) due.setDate(due.getDate() + 30);
+  const owed = Math.round((day(today()) - due) / 864e5);
+  return {paid, colour: paid && owed < 0 ? 'green' : owed > 30 ? 'red' : 'orange'};
+}
+
+async function run(query){
+  const {data, error} = await query;
+  if (error) { alert('Could not complete that: ' + error.message); throw error; }
+  return data;
+}
+
+async function load(){
+  [T, L] = await Promise.all([
+    run(db.from('sunrise_teachers').select('*').order('surname')),
+    run(db.from('sunrise_learners').select('*, sunrise_payments(amount,paid_on), sunrise_learner_teachers(teacher_id)').order('surname'))
+  ]);
+  L.forEach(l => Object.assign(l, status(l)));
+  draw();
+}
+
+const teacherNames = l => l.sunrise_learner_teachers
+  .map(x => T.find(t => t.id === x.teacher_id)).filter(Boolean)
+  .map(t => t.name + ' ' + t.surname).join(', ') || 'None';
+
+function drawLearners(){
+  const q = $('#search').value.toLowerCase(), f = $('#filter').value;
+  $('#llist').innerHTML = L.filter(l => (!f || l.colour === f) && `${l.name} ${l.surname} ${l.cellphone}`.toLowerCase().includes(q))
+  .map(l => `<div class="item ${l.colour}" data-id="${l.id}">
+    <b>${esc(l.name)} ${esc(l.surname)}</b>, Grade ${l.grade} (${LABEL[l.colour]})<br>
+    ${esc(l.cellphone)}<br>Subjects: ${esc(l.subjects)}<br>Teachers: ${esc(teacherNames(l))}<br>Last paid: ${l.paid || 'never'}<br>
+    <button data-do="pay">Record payment</button><button data-do="edit">Edit</button><button data-do="del">Delete</button></div>`).join('') || '<p>No learners to show.</p>';
+}
+
+function draw(){
+  drawLearners();
+  $('#tlist').innerHTML = T.map(t => `<div class="box" data-id="${t.id}"><b>${esc(t.name)} ${esc(t.surname)}</b><br>${esc(t.cellphone)}<br>${esc(t.subjects)}<br>Learners: ${L.filter(l => l.sunrise_learner_teachers.some(x => x.teacher_id === t.id)).length} <button data-do="delt">Delete</button></div>`).join('');
+  $('#pick').innerHTML = T.map(t => `<label style="display:block"><input type="checkbox" name="t" value="${t.id}" style="width:auto"> ${esc(t.name)} ${esc(t.surname)}</label>`).join('') || 'Register a teacher first.';
+  const n = c => L.filter(l => l.colour === c).length;
+  const month = L.flatMap(l => l.sunrise_payments).filter(p => p.paid_on.startsWith(today().slice(0,7))).reduce((s,p) => s + +p.amount, 0);
+  $('#stats').innerHTML = [['Learners',L.length,''],['Teachers',T.length,''],['Paid',n('green'),'green'],['Not paid',n('orange'),'orange'],['Late',n('red'),'red'],['Collected this month','R' + month.toFixed(2),'']]
+    .map(([k,v,c]) => `<div class="${c}">${k}<b>${v}</b></div>`).join('');
+  $('#report').innerHTML = '<h3>Learners per grade</h3><table><tr><th>Grade</th><th>Paid</th><th>Not paid</th><th>Late</th></tr>' +
+    [...new Set(L.map(l => l.grade))].sort((a,b) => a-b).map(g => `<tr><td>${g}</td>${['green','orange','red'].map(c => `<td>${L.filter(l => l.grade === g && l.colour === c).length}</td>`).join('')}</tr>`).join('') + '</table>';
+  $('#alert').hidden = !n('red');
+  $('#alert').textContent = `Alert: ${n('red')} learner(s) are more than 30 days late. Tap to see them.`;
+}
+
+function show(tab){
+  ['dash','learners','teachers'].forEach(id => $('#'+id).hidden = id !== tab);
+  document.querySelectorAll('[data-tab]').forEach(b => b.classList.toggle('on', b.dataset.tab === tab));
+}
+document.querySelectorAll('[data-tab]').forEach(b => b.onclick = () => show(b.dataset.tab));
+$('#alert').onclick = () => { $('#filter').value = 'red'; drawLearners(); show('learners'); };
+$('#search').oninput = $('#filter').onchange = drawLearners;
+
+async function enter(){ $('#login').hidden = true; $('#app').hidden = false; await load(); }
+
+$('#loginForm').onsubmit = async e => {
+  e.preventDefault();
+  const u = $('#user').value.trim().toLowerCase();
+  const {error} = await db.auth.signInWithPassword({email: u + '@sunrise.local', password: $('#pass').value});
+  if (error) return $('#loginMsg').textContent = 'Login failed: ' + error.message;
+  $('#pass').value = ''; $('#loginMsg').textContent = '';
+  enter();
+};
+$('#out').onclick = async () => { await db.auth.signOut(); location.reload(); };
+db.auth.getSession().then(({data}) => data.session && enter());
+
+$('#lf').onsubmit = async e => {
+  e.preventDefault();
+  const f = new FormData(e.target), {id, t, ...row} = Object.fromEntries(f);
+  const saved = await run((id ? db.from('sunrise_learners').update(row).eq('id', id) : db.from('sunrise_learners').insert(row)).select().single());
+  await run(db.from('sunrise_learner_teachers').delete().eq('learner_id', saved.id));
+  const links = f.getAll('t').map(teacher_id => ({learner_id: saved.id, teacher_id}));
+  if (links.length) await run(db.from('sunrise_learner_teachers').insert(links));
+  e.target.reset(); load();
+};
+$('#lf').onreset = e => e.target.elements.id.value = '';
+
+$('#tf').onsubmit = async e => {
+  e.preventDefault();
+  await run(db.from('sunrise_teachers').insert(Object.fromEntries(new FormData(e.target))));
+  e.target.reset(); load();
+};
+
+document.addEventListener('click', async e => {
+  const act = e.target.dataset.do;
+  if (!act) return;
+  const id = e.target.closest('[data-id]').dataset.id;
+  if (act === 'delt') {
+    if (!confirm('Delete this teacher?')) return;
+    await run(db.from('sunrise_teachers').delete().eq('id', id));
+  } else if (act === 'del') {
+    if (!confirm('Delete this learner and their payments?')) return;
+    await run(db.from('sunrise_learners').delete().eq('id', id));
+  } else if (act === 'pay') {
+    const amount = Number(prompt('Amount paid today (R):'));
+    if (!(amount > 0)) return;
+    await run(db.from('sunrise_payments').insert({learner_id: id, amount, paid_on: today()}));
+  } else {
+    const l = L.find(x => x.id === id), f = $('#lf');
+    f.reset();
+    ['id','name','surname','cellphone','grade','subjects'].forEach(k => f.elements[k].value = l[k]);
+    f.querySelectorAll('[name=t]').forEach(c => c.checked = l.sunrise_learner_teachers.some(x => x.teacher_id === c.value));
+    return f.scrollIntoView();
+  }
+  load();
+});
+
+$('#csv').onclick = () => {
+  const cell = v => `"${String(v).replace(/^[=+\-@]/, "'$&").replace(/"/g,'""')}"`;
+  const rows = [['Name','Surname','Cellphone','Grade','Subjects','Teachers','Status','Last paid'],
+    ...L.map(l => [l.name,l.surname,l.cellphone,l.grade,l.subjects,teacherNames(l),LABEL[l.colour],l.paid || 'never'])];
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([rows.map(r => r.map(cell).join(',')).join('\n')], {type:'text/csv'}));
+  a.download = 'sunrise-report.csv';
+  a.click();
+};
+</script>
+</body>
+</html>
